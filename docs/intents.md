@@ -35,13 +35,14 @@ Every intent below lists:
 **How.**
 
 - `entry.ts` sets `HERMES_DESKTOP_IGNORE_EXISTING=1`: backend resolution skips installed runtimes.
+- `main.ts`, `resolveHermesBackend()`: the light variant skips the published-launcher rung. Its discovery (`resolvePublishedLauncherInstall`, `discoverUserLauncherInstall` in `updater-process.ts`) runs `hermes --version` from `%LOCALAPPDATA%\hermes\bin` before the switch above is consulted, which would execute an official install's launcher (and its update check).
 - `main.ts`, `ensureRuntime()`: the light variant refuses the first-launch bootstrap. This is the single entry point to `runBootstrap`. The refusal does not set `bootstrapFailure`: that latch is global, and setting it would make the remote primary fail too until the app restarts.
 - `main.ts`, the gateway roster: "This device" is left out, so nothing dials a local backend in the background and the profile rail shows neither an unreachable local entry nor a switch to it.
 - `main.ts` sends `light` with the setup-choice event and snapshot. `desktop-install-overlay.tsx` hides the local option, and `global.d.ts` types the flag.
 
-**Known gaps.** The **Local gateway** connection mode, "This device" under Saved connections and **Repair** are still shown; they fail safely through the bootstrap refusal. Hiding them is a possible later change, only if it stays small. Filtering "This device" out of the connection list is not enough on its own: the Add connection form would then offer a Local kind.
+**Known gaps.** The **Local gateway** connection mode, "This device" under Saved connections, and **Use local gateway** and **Repair** on the connection-error screen are still shown; they fail safely through the bootstrap refusal. Hiding them is a possible later change, only if it stays small. Filtering "This device" out of the connection list is not enough on its own: the Add connection form would then offer a Local kind.
 
-**Revisit on bump.** Every caller of `runBootstrap` and `ensureRuntime`, and any new path that spawns a local backend or downloads `install.ps1` / `install.sh`. Whether the `light` variant still means "no runtime" (`isLightVariant()`, the install stamp's `payload`). Whether the failure latch (`latchedBootFailure()`) still exists. New local options in the renderer (setup, connection errors, Settings → Gateways).
+**Revisit on bump.** Every caller of `runBootstrap` and `ensureRuntime`, and any new path that spawns a local backend or downloads `install.ps1` / `install.sh`. Any code that executes an installed `hermes` launcher (a `--version` probe, for example) before `HERMES_DESKTOP_IGNORE_EXISTING` is checked: the switch only stops a found runtime from being used. Whether the `light` variant still means "no runtime" (`isLightVariant()`, the install stamp's `payload`). Whether the failure latch (`latchedBootFailure()`) still exists. New local options in the renderer (setup, connection errors, Settings → Gateways).
 
 **Obsolete when.** Upstream's light variant blocks local runtimes itself ([#135920](https://github.com/NousResearch/hermes-agent/issues/135920)).
 

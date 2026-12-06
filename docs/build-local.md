@@ -30,7 +30,7 @@ Upstream installs with pnpm and pins exact versions; its install refuses npm and
 scripts/fetch-upstream.sh    # pinned upstream into ./upstream
 ```
 
-Open `upstream/pm/lock.json` and read `packages.node.version` and `packages.pnpm.version` (for v0.23.1: Node 26.12.1, pnpm 12.15.0). Then, for this Git Bash session:
+Open `upstream/pm/lock.json` and read `packages.node.version` and `packages.pnpm.version` (for v0.23.6: Node 26.12.1, pnpm 12.15.0). Then, for this Git Bash session:
 
 1. Download the Node `win-x64` ZIP of that version from [nodejs.org](https://nodejs.org/dist/) and unpack it, for example to `C:\tools\node-v26.12.1-win-x64`.
 2. Put it on `PATH` and install the pinned pnpm into it:
@@ -53,7 +53,7 @@ scripts/build.sh
 
 Output:
 
-- `dist/HermesPortable-v0.23.1-dev.zip`, the package;
+- `dist/HermesPortable-v0.23.6-dev.zip`, the package;
 - `upstream/apps/desktop/release/win-unpacked/`, the same app unpacked, ready to run.
 
 `./upstream` and `./dist` are ignored by git. To build a newer Hermes version, update the pin first: see [Updating upstream](updating-upstream.md).

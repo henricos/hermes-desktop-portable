@@ -25,14 +25,17 @@ Portable data. Upstream writes to %APPDATA%\Hermes and
   while it is empty.
 
 Remote-only. Upstream's light variant ships no runtime, but it still uses
-a Hermes installed on the machine, and it runs the first-launch bootstrap
-when anything asks for a local backend, such as the registry's mandatory
-"This device" entry right after first-run setup. The bootstrap downloads
-upstream's install.ps1 and sets up a full local Hermes (Python, uv, Git).
-A failed bootstrap is latched globally, so the remote primary stops
-working too until the app restarts.
+a Hermes installed on the machine, it runs that Hermes's launcher
+(`hermes --version`) to find where it is installed, and it runs the
+first-launch bootstrap when anything asks for a local backend, such as
+the registry's mandatory "This device" entry right after first-run
+setup. The bootstrap downloads upstream's install.ps1 and sets up a full
+local Hermes (Python, uv, Git). A failed bootstrap is latched globally,
+so the remote primary stops working too until the app restarts.
 
 - Set HERMES_DESKTOP_IGNORE_EXISTING so an installed runtime is never used.
+- Skip the published-launcher discovery on the light variant: it executes
+  the launcher before that switch is consulted.
 - Refuse the bootstrap on the light variant without setting that latch.
 - Leave "This device" out of the gateway roster, so the profile rail
   shows no unreachable local entry and no switch to it.
@@ -42,7 +45,7 @@ working too until the app restarts.
 Intents: portable-data, remote-only
 
 diff --git a/apps/desktop/electron/entry.ts b/apps/desktop/electron/entry.ts
-index 88a893a93a457c1a9a3e506808493e2c053f5b73..9cde30c7319438a43c8e5dfe918c5aed3fc2790e 100644
+index 5c1743ca39813358a33a6784a1328aa3fb108bec..95a268673287bf4ec0e96e1f16c08751cbf049bc 100644
 --- a/apps/desktop/electron/entry.ts
 +++ b/apps/desktop/electron/entry.ts
 @@ -1,4 +1,4 @@
@@ -90,10 +93,10 @@ index 88a893a93a457c1a9a3e506808493e2c053f5b73..9cde30c7319438a43c8e5dfe918c5aed
  const electronFlags = linux ? configuredElectronFlags(process.env) : []
  
 diff --git a/apps/desktop/electron/main.ts b/apps/desktop/electron/main.ts
-index e1d672321efa5bb527638235c1fea1184c18576d..f82a307945089c352dfa3f822f1fe403db6b6703 100644
+index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c52ddd301 100644
 --- a/apps/desktop/electron/main.ts
 +++ b/apps/desktop/electron/main.ts
-@@ -2506,7 +2506,9 @@ function broadcastBootstrapEvent(ev) {
+@@ -2520,7 +2520,9 @@ function broadcastBootstrapEvent(ev) {
            platform: ev.platform,
            activeRoot: ev.activeRoot,
            local: ev.local || 'none',
@@ -104,7 +107,7 @@ index e1d672321efa5bb527638235c1fea1184c18576d..f82a307945089c352dfa3f822f1fe403
          }
        : null
      bootstrapState.unsupportedPlatform = null
-@@ -2552,7 +2554,9 @@ function promptFirstRunSetupChoice(backend) {
+@@ -2577,7 +2579,9 @@ function promptFirstRunSetupChoice(backend) {
      platform: backend.platform || process.platform,
      activeRoot: backend.activeRoot || ACTIVE_HERMES_ROOT,
      local: backend.local || 'none',
@@ -115,7 +118,19 @@ index e1d672321efa5bb527638235c1fea1184c18576d..f82a307945089c352dfa3f822f1fe403
    })
  }
  
-@@ -5050,6 +5054,19 @@ async function ensureRuntime(
+@@ -4944,7 +4948,10 @@ async function resolveHermesBackend(backendArgs: string[], progress?: typeof adv
+ 
+   if (bootstrapRepairRequested) {
+     rememberLog('[bootstrap] repair requested; bypassing the usable active runtime to re-run the installer')
+-  } else {
++  } else if (!isLightVariant()) {
++    // hermes-desktop-portable(remote-only): discovery runs the launcher's
++    // `--version` before HERMES_DESKTOP_IGNORE_EXISTING is consulted, so the
++    // light variant skips it and never executes a Hermes installed on the machine.
+     // 5. A source install a launcher published at a fixed user-bin location (backend-resolution).
+     const userBackend: SourceBackend | null = await resolvePublishedLauncherInstall(installedRuntimeGate, backendArgs, {
+       activeRoot: ACTIVE_HERMES_ROOT,
+@@ -5028,6 +5035,19 @@ async function ensureRuntime(
    // will rewire startup to spawn the window first and route bootstrap events
    // to a renderer-side install overlay.
    //
@@ -135,7 +150,7 @@ index e1d672321efa5bb527638235c1fea1184c18576d..f82a307945089c352dfa3f822f1fe403
    // The artifact kind forbids bootstrap even when a caller requests repair.
    if (backend.kind === 'bootstrap-needed' && installShape() === 'bundled') {
      rememberLog('[bootstrap] REFUSING installer on a bundled install; payload missing or damaged — reinstall the app')
-@@ -14645,7 +14662,9 @@ async function enumerateRegistryAgentSources(registry = readDesktopConnectionsRe
+@@ -14357,7 +14377,9 @@ async function enumerateRegistryAgentSources(registry = readDesktopConnectionsRe
  
    return withoutInteractiveOauthLogin(() =>
      Promise.all(

@@ -3,5 +3,5 @@
 # Keep KEY="value" quoting: the file must stay valid as both bash and TOML,
 # because the README's upstream badge reads UPSTREAM_TAG from it.
 UPSTREAM_REPO="https://github.com/NousResearch/hermes-agent.git"
-UPSTREAM_TAG="v0.23.1"
-UPSTREAM_COMMIT="3b421578588243f920886e6fe79a6faa87ea026e"
+UPSTREAM_TAG="v0.23.6"
+UPSTREAM_COMMIT="a6d60eda2aa6d0bf59189a79647ca8e35600a141"

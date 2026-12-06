@@ -69,10 +69,10 @@ index c6f77da58b2db414d031561388695c3768c35905..ff00a25693a37c9efb6d352482c912a3
                {copy.installTo}{' '}
                <code className="font-mono text-(--ui-text-secondary)">{state.setupChoice.activeRoot}</code>
 diff --git a/apps/desktop/src/global.d.ts b/apps/desktop/src/global.d.ts
-index 24dc2d0f3411319ec7b9c7303f6e8f2491948088..40098d1ffa0fb5e66e0e3bc8087916a9669adf6f 100644
+index 0406e4b03a87d9cac4dc0b7449ab6584dbcdbc60..eade9b2ea348f1397454c30973a3a41e2a8b43ed 100644
 --- a/apps/desktop/src/global.d.ts
 +++ b/apps/desktop/src/global.d.ts
-@@ -1623,6 +1623,8 @@ export interface DesktopBootstrapSetupChoice {
+@@ -1678,6 +1678,8 @@ export interface DesktopBootstrapSetupChoice {
    local: 'none' | 'installed' | 'bundled'
    /** This artifact is a bundled install (payload ships in-app). */
    bundled: boolean
@@ -81,7 +81,7 @@ index 24dc2d0f3411319ec7b9c7303f6e8f2491948088..40098d1ffa0fb5e66e0e3bc8087916a9
  }
  
  export interface DesktopBootstrapState {
-@@ -1648,6 +1650,8 @@ export type DesktopBootstrapEvent =
+@@ -1703,6 +1705,8 @@ export type DesktopBootstrapEvent =
        activeRoot?: string
        local?: DesktopBootstrapSetupChoice['local']
        bundled?: boolean

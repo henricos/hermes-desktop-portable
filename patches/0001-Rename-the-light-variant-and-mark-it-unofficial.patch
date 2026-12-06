@@ -16,7 +16,7 @@ build is not an official Nous Research release.
 Intents: identity
 
 diff --git a/apps/desktop/electron/product-identity.test.ts b/apps/desktop/electron/product-identity.test.ts
-index 9e10fc3b11eb0f5a74ef860cc599ebbf3da1af81..57d794ae5ffae12b3273a48e927c82ca83acb865 100644
+index e568111501db4094c87d4cba6e00817ea574b2cb..0a714110c69146bbcc6474acd22d03a7d8e5e7ac 100644
 --- a/apps/desktop/electron/product-identity.test.ts
 +++ b/apps/desktop/electron/product-identity.test.ts
 @@ -120,7 +120,8 @@ test('nonstable runtime pins userData before the app name can change', async ():
@@ -30,7 +30,7 @@ index 9e10fc3b11eb0f5a74ef860cc599ebbf3da1af81..57d794ae5ffae12b3273a48e927c82ca
    '%s separates stable, canary and independent commits',
    async (
 diff --git a/apps/desktop/product-identity.cjs b/apps/desktop/product-identity.cjs
-index 5e2353eb46f5259698dc5a949a63c61c4cb2feb2..662861e25a444add9c651534a9b8f3270aa24b7d 100644
+index f4c072ed89dc28c8d0f6f55a3c34895fd0806b84..eaa38da2e1ab4189e1438f51e5c997f60620d4f6 100644
 --- a/apps/desktop/product-identity.cjs
 +++ b/apps/desktop/product-identity.cjs
 @@ -11,7 +11,8 @@
@@ -43,7 +43,7 @@ index 5e2353eb46f5259698dc5a949a63c61c4cb2feb2..662861e25a444add9c651534a9b8f327
      kebab: 'hermes-light',
      pascal: 'HermesLight'
    },
-@@ -71,7 +72,8 @@ const identity = {
+@@ -78,7 +79,8 @@ const identity = {
    channel: store || buildCommit ? null : light ? (canary ? 'light-canary' : 'light') : (canary ? 'canary' : 'latest'),
    appNamePascal: `${name.pascal}${pascalSuffix}`,
    artifactNamePascal: name.pascal,
@@ -69,10 +69,10 @@ index 69813455d3731f1f78870a7fea69b0ec2b49a54c..f73416dc28db1130e818a5fa9969c066
        {(version?.bundleSwapPending || version?.bundleOutOfSync) && (
          <div className="mx-auto w-full max-w-2xl rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-left text-sm">
 diff --git a/apps/desktop/src/i18n/en.ts b/apps/desktop/src/i18n/en.ts
-index e00f9ff5b4e945a5abc74b581c514f4d0b0e02e5..1e132a006b7288f6eed68336eec68de9404bdc25 100644
+index 20a4d1d209c8eabdf8a93a500c5f83eace55d6db..c9422fa10d56fd390407c35d9a1d76eb12a93dc8 100644
 --- a/apps/desktop/src/i18n/en.ts
 +++ b/apps/desktop/src/i18n/en.ts
-@@ -3814,7 +3814,8 @@ export const en: Translations = {
+@@ -3861,7 +3861,8 @@ export const en: Translations = {
        noReturn: 'Backend didn’t come back online. The update may not have completed — check the backend host.',
        owed: steps => `Backend updated, but still owed: ${steps}. Re-run \`hermes update\` to finish them.`
      },
