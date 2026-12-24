@@ -90,6 +90,10 @@ for native in node-get-windows.node hud-modifier-monitor.exe; do
   fi
 done
 
+# Windows' own bsdtar reads and writes ZIP files. Git Bash's GNU tar does not,
+# and the GitHub runner has no unzip.
+wintar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+
 # The light variant ships no tools, and without cua-driver the app cannot offer
 # computer use (electron/user-device/). Ship the copy upstream pins.
 echo "==> Adding cua-driver"
@@ -101,7 +105,7 @@ cua_zip="$app/release/cua-driver.zip"
 curl -fsSL --retry 3 -o "$cua_zip" "$cua_url"
 echo "$cua_sha256 *$cua_zip" | sha256sum --check --quiet
 mkdir -p "$cua_dir"
-unzip -q -o "$cua_zip" -d "$cua_dir"
+"$wintar" -x -f "$(cygpath -w "$cua_zip")" -C "$(cygpath -w "$cua_dir")"
 if [ ! -f "$cua_dir/cua-driver.exe" ]; then
   echo "error: no cua-driver.exe in $cua_url" >&2
   exit 1
@@ -113,7 +117,6 @@ mkdir -p "$out"
 rm -f "$out/$artifact"
 # Windows' own bsdtar (not Git Bash's GNU tar) writes a standard ZIP, with
 # forward-slash paths, from the -a suffix.
-wintar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
 (cd "$unpacked" && "$wintar" -a -c -f "$(cygpath -w "$out/$artifact")" -- *)
 
 echo "Built dist/$artifact"
