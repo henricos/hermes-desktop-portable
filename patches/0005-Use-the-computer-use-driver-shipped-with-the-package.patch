@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hermes-desktop-portable <build@hermes-desktop-portable.invalid>
+Date: Wed, 16 Dec 2026 15:42:17 +0000
+Subject: [PATCH] Use the computer-use driver shipped with the package
+
+From v1.0, a remote agent can act on the computer the app runs on. Using
+apps there needs cua-driver, which upstream installs along with a local
+Hermes. The light variant has neither, so the app would report computer use
+as unavailable. scripts/build.sh ships the driver upstream pins, in
+resources\tools.
+
+- Look for cua-driver in resources\tools first.
+- Offer computer use only when there is also a shell to run it through:
+  the driver is now always found, but without Git for Windows every call
+  would fail.
+- Keep the driver's state and browser profiles in data\, and turn off its
+  telemetry and update check: upstream turns telemetry off for the drivers
+  it starts itself, but not on this path. What has no switch is removed on
+  quit (portable-cleanup.ts).
+- Use data\tmp as the agents' temp folder: their shells leave files there.
+- Ask for Git for Windows when installing a plugin without it, instead of
+  showing "spawn git ENOENT".
+
+Intents: computer-use, portable-data
+
+diff --git a/apps/desktop/electron/desktop-plugin-install.ts b/apps/desktop/electron/desktop-plugin-install.ts
+index 10d7ac48bc3136905b0b26a149f2c373a5053d3e..b163ad3b637f6237bc005b7a3d7bb4fa4dea5009 100644
+--- a/apps/desktop/electron/desktop-plugin-install.ts
++++ b/apps/desktop/electron/desktop-plugin-install.ts
+@@ -439,6 +439,14 @@ async function cloneToTemp(gitBin: string, gitUrl: string, subdir: string | null
+     return tmpRoot
+   } catch (err) {
+     await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => undefined)
++
++    // hermes-desktop-portable(computer-use): the package brings no Git; say so instead of "spawn git ENOENT".
++    if (process.platform === 'win32' && (err as NodeJS.ErrnoException)?.code === 'ENOENT') {
++      throw new Error(
++        'Git for Windows is needed to install plugins. Install it from https://git-scm.com/download/win, then restart the app.'
++      )
++    }
++
+     throw err
+   }
+ }
+diff --git a/apps/desktop/electron/user-device/descriptor.ts b/apps/desktop/electron/user-device/descriptor.ts
+index e5f1b5b665338ad1215a1950dda1b12fa28baed9..baab0b51217aeb3ba90ad5e249e603789d45bcb1 100644
+--- a/apps/desktop/electron/user-device/descriptor.ts
++++ b/apps/desktop/electron/user-device/descriptor.ts
+@@ -37,7 +37,8 @@ export interface DescriptorHost {
+ }
+ 
+ export function realDescriptorHost(
+-  partial: Pick<DescriptorHost, 'appVersion' | 'bundledToolsDir' | 'findOnPath' | 'hermesToolsDirs'>
++  partial: Pick<DescriptorHost, 'appVersion' | 'bundledToolsDir' | 'findOnPath' | 'hermesToolsDirs'> &
++    Partial<Pick<DescriptorHost, 'tmpdir'>>
+ ): DescriptorHost {
+   return {
+     arch: process.arch,
+@@ -194,7 +195,9 @@ export function detectDeviceFacts(host: DescriptorHost, deviceId: string): Devic
+     descriptor: {
+       app_version: host.appVersion,
+       arch: host.arch,
+-      computer_use: cuaDriver !== null,
++      // hermes-desktop-portable(computer-use): the driver is always in the package, but it is
++      // run through the shell, so without one the agent must not be offered it.
++      computer_use: cuaDriver !== null && shellExecutable !== null,
+       cwd: shellPath(host.home, host.platform),
+       device_id: deviceId,
+       home: host.home,
+diff --git a/apps/desktop/electron/user-device/ipc.ts b/apps/desktop/electron/user-device/ipc.ts
+index c91455da6b216ce8f15464cfcd2ddca27e5c49de..eae41686bf96ebde4b2d737799907b1e39f6b584 100644
+--- a/apps/desktop/electron/user-device/ipc.ts
++++ b/apps/desktop/electron/user-device/ipc.ts
+@@ -17,6 +17,7 @@ import {
+   withAgentUserDeviceMode
+ } from '../../../shared/src/user-device'
+ import { onConnectionEvicted } from '../connection-caches'
++import { noteDeviceCommand, prepareDeviceTemp } from '../portable-cleanup'
+ import { applyWindowsMsysBashEnvDefaults } from '../windows-msys-bash-env'
+ 
+ import { UserDeviceAuthority } from './authority'
+@@ -96,7 +97,13 @@ export function registerUserDeviceIpc(deps: UserDeviceIpcDeps): UserDeviceIpcApi
+         appVersion: app.getVersion(),
+         bundledToolsDir: deps.bundledToolsDir,
+         findOnPath: deps.findOnPath,
+-        hermesToolsDirs: hermesToolsDirs(deps.hermesHome, process.env, isWindows)
++        // hermes-desktop-portable(computer-use): the package ships cua-driver in resources\tools.
++        hermesToolsDirs: [
++          ...(process.resourcesPath ? [path.join(process.resourcesPath, 'tools')] : []),
++          ...hermesToolsDirs(deps.hermesHome, process.env, isWindows)
++        ],
++        // hermes-desktop-portable(portable-data): the agents' shells leave files in the temp folder.
++        tmpdir: prepareDeviceTemp(path.join(app.getPath('userData'), 'tmp'))
+       }))
+ 
+   // Detection spawns sw_vers and walks tool dirs: once, on first use.
+@@ -104,11 +111,27 @@ export function registerUserDeviceIpc(deps: UserDeviceIpcDeps): UserDeviceIpcApi
+ 
+   const authority = new UserDeviceAuthority({
+     deviceId: settings.deviceId,
+-    execHost: () => ({
+-      env: deviceExecEnv(process.env, isWindows, currentFacts().cuaDriver),
+-      isWindows,
+-      spawnCwd: currentFacts().descriptor.home
+-    }),
++    execHost: () => {
++      const driverHome = path.join(app.getPath('userData'), 'cua-driver')
++
++      noteDeviceCommand()
++
++      return {
++        env: {
++          ...deviceExecEnv(process.env, isWindows, currentFacts().cuaDriver),
++          // hermes-desktop-portable(computer-use): the driver sends telemetry, checks for updates
++          // and keeps all its state outside data\ unless told otherwise. What has no switch is
++          // removed on quit (portable-cleanup.ts).
++          CUA_DRIVER_RS_HOME: driverHome,
++          CUA_DRIVER_TELEMETRY_HOME: driverHome,
++          CUA_DRIVER_BROWSER_PROFILE_ROOT: path.join(driverHome, 'browser-profiles'),
++          CUA_DRIVER_RS_TELEMETRY_ENABLED: '0',
++          CUA_DRIVER_RS_UPDATE_CHECK: '0'
++        },
++        isWindows,
++        spawnCwd: currentFacts().descriptor.home
++      }
++    },
+     agents: settings.agents,
+     run: runDeviceExec,
+     shell: () => currentFacts().shellExecutable

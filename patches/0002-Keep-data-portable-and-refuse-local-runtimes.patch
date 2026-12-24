@@ -21,8 +21,21 @@ Portable data. Upstream writes to %APPDATA%\Hermes and
 - Point userData at data\ in entry.ts, before main is imported: modules
   that main imports read it as they load (the link-preview favicon cache,
   for one), before main applies the override itself.
-- Remove Electron's empty default folder (%APPDATA%\Hermes) on quit, only
-  while it is empty.
+- Keep those switches, and the pinned HERMES_HOME, out of the embedded
+  terminal: a Hermes the user runs there would read data\ instead of its
+  own home.
+- Never ask Electron for its default folder (%APPDATA%\Hermes): asking
+  creates it. If something else did, remove it on quit while it is empty.
+- On quit, remove what no switch can redirect (portable-cleanup.ts): the
+  Start Menu shortcut and COM class Electron registers to show
+  notifications, and the files cua-driver leaves in %LOCALAPPDATA% and
+  %USERPROFILE%. Stop the driver too: it outlives the app by ten minutes
+  and keeps the folder in use.
+- Skip the sandbox ACL repair: it would let every packaged app on the
+  machine read data\, which here is inside the install folder.
+- Say what to do when data\ cannot be created, instead of failing raw.
+- Hide the Uninstall section: it points to Installed apps in Windows
+  Settings, which does not list an unpacked folder.
 
 Remote-only. Upstream's light variant ships no runtime, but it still uses
 a Hermes installed on the machine, it runs that Hermes's launcher
@@ -34,6 +47,8 @@ local Hermes (Python, uv, Git). A failed bootstrap is latched globally,
 so the remote primary stops working too until the app restarts.
 
 - Set HERMES_DESKTOP_IGNORE_EXISTING so an installed runtime is never used.
+- Drop HERMES_DESKTOP_HERMES_ROOT and HERMES_DESKTOP_HERMES, which name a
+  runtime explicitly and win over that switch.
 - Skip the published-launcher discovery on the light variant: it executes
   the launcher before that switch is consulted.
 - Refuse the bootstrap on the light variant without setting that latch.
@@ -42,19 +57,48 @@ so the remote primary stops working too until the app restarts.
 - Tell the setup screen it runs on the light variant, so it can hide the
   local install option.
 
-Intents: portable-data, remote-only
+Identity. Upstream's light variant uses the AppUserModelID of a source
+install, so Windows would group both apps and mix their notifications.
 
+- Use the light variant's own application id.
+
+Intents: portable-data, remote-only, identity
+
+diff --git a/apps/desktop/electron/desktop-uninstall.ts b/apps/desktop/electron/desktop-uninstall.ts
+index 444e092709807bd4178dee3c67b184613bda081e..8c87d54d00d56d3cc178ec3565a66e2d29d0b794 100644
+--- a/apps/desktop/electron/desktop-uninstall.ts
++++ b/apps/desktop/electron/desktop-uninstall.ts
+@@ -91,7 +91,9 @@ export function registerDesktopUninstallIpc({
+     return {
+       ...summary,
+       code_removal_allowed: codeRemovalAllowed,
+-      native_removal_instructions: codeRemovalAllowed
++      // hermes-desktop-portable(portable-data): Windows does not list an unpacked folder
++      // under Installed apps; with no instructions the section stays hidden.
++      native_removal_instructions: codeRemovalAllowed || (stamp?.payload === 'light' && summary.platform === 'win32')
+         ? null
+         : nativeRemovalInstructions(kind, summary.platform, removableAppPath())
+     }
 diff --git a/apps/desktop/electron/entry.ts b/apps/desktop/electron/entry.ts
-index 5c1743ca39813358a33a6784a1328aa3fb108bec..95a268673287bf4ec0e96e1f16c08751cbf049bc 100644
+index 4ff4318322631ce764223d7aa8307eba2a4f4be9..e38d9ea5be790bc47e1383c57041caa6d662b297 100644
 --- a/apps/desktop/electron/entry.ts
 +++ b/apps/desktop/electron/entry.ts
-@@ -1,4 +1,4 @@
+@@ -1,11 +1,12 @@
 -import { readFileSync } from 'node:fs'
-+import { mkdirSync, readFileSync, rmdirSync } from 'node:fs'
++import { mkdirSync, readFileSync } from 'node:fs'
  import os from 'node:os'
  import path from 'node:path'
  
-@@ -47,6 +47,37 @@ function configuredElectronFlags(env: NodeJS.ProcessEnv): string[] {
+-import { app } from 'electron'
++import { app, dialog } from 'electron'
+ 
+ import { resolveDesktopHermesHome } from './data-paths'
+ import { releasePackagedWorkingDirectory } from './packaged-working-directory'
++import { cleanUpOnQuit } from './portable-cleanup'
+ import { readDesktopLaunchConfig } from './renderer-heap-flags'
+ import { restoreUserProxyEnv } from './updater/system-proxy-env'
+ import { hasNvidiaProprietaryDriver, wslgLaunchArgs } from './wslg-launch'
+@@ -53,6 +54,45 @@ function configuredElectronFlags(env: NodeJS.ProcessEnv): string[] {
    }
  }
  
@@ -66,37 +110,67 @@ index 5c1743ca39813358a33a6784a1328aa3fb108bec..95a268673287bf4ec0e96e1f16c08751
 +  // executable. HERMES_HOME is pinned too, because an inherited one (left by
 +  // an official install) would win over data\. No hermes:// handler either.
 +  process.env.HERMES_DESKTOP_USER_DATA_DIR ||= path.join(path.dirname(process.execPath), 'data')
++  // Kept for the embedded terminal (terminal-ipc.ts); `??=` because a relaunch
++  // inherits the pinned value.
++  process.env.HERMES_PORTABLE_INHERITED_HOME ??= process.env.HERMES_HOME ?? ''
 +  process.env.HERMES_HOME = path.join(process.env.HERMES_DESKTOP_USER_DATA_DIR, 'hermes-home')
 +  process.env.HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION = '1'
 +  // Modules imported by main read userData as they load, before main applies
-+  // the override, so apply it here first. Electron's default folder
-+  // (%APPDATA%\Hermes) can still be created before this runs: remove it on
-+  // quit, only while it is empty.
-+  const defaultUserData = app.getPath('userData')
++  // the override, so apply it here first. Asking Electron for its default
++  // folder (%APPDATA%\Hermes) would create it, so never do.
 +  const userData = path.resolve(process.env.HERMES_DESKTOP_USER_DATA_DIR)
 +
-+  mkdirSync(userData, { recursive: true })
++  try {
++    mkdirSync(userData, { recursive: true })
++  } catch (error) {
++    dialog.showErrorBox(
++      'Hermes Portable cannot write to its folder',
++      `It keeps its data in ${userData}, which cannot be created. Move the whole folder somewhere you can write to, ` +
++        `such as your Documents or Desktop, and start it again.\n\n${String(error)}`
++    )
++    process.exit(1)
++  }
++
 +  app.setPath('userData', userData)
-+  app.once('will-quit', () => {
-+    try {
-+      rmdirSync(defaultUserData)
-+    } catch {
-+      // Not empty, already gone, or the same folder: leave it.
-+    }
-+  })
++  cleanUpOnQuit()
 +  // hermes-desktop-portable(remote-only): never use a Hermes runtime installed
 +  // on this machine.
 +  process.env.HERMES_DESKTOP_IGNORE_EXISTING = '1'
++  // These name a runtime explicitly and win over the switch above.
++  delete process.env.HERMES_DESKTOP_HERMES_ROOT
++  delete process.env.HERMES_DESKTOP_HERMES
 +}
 +
  const linux = process.platform === 'linux'
  const electronFlags = linux ? configuredElectronFlags(process.env) : []
  
 diff --git a/apps/desktop/electron/main.ts b/apps/desktop/electron/main.ts
-index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c52ddd301 100644
+index 602ef959556431cc7f64294fee94844a5bffae97..cc4a4b202c707b8e8f3ffd82594e9e569866c4af 100644
 --- a/apps/desktop/electron/main.ts
 +++ b/apps/desktop/electron/main.ts
-@@ -2520,7 +2520,9 @@ function broadcastBootstrapEvent(ev) {
+@@ -1060,7 +1060,9 @@ if (IS_WINDOWS || process.platform === 'linux') {
+   // skip it (the installer already granted the ACE at install time). Repair
+   // targets the install dir only: granting AppContainer read on userData would
+   // expose Hermes sessions/config to every packaged app on the machine.
+-  if (shouldAttemptAclRepair(priorMarker)) {
++  // hermes-desktop-portable(portable-data): here data\ is inside the install dir, so
++  // the light variant goes straight to the --no-sandbox fallback below.
++  if (shouldAttemptAclRepair(priorMarker) && !isLightVariant()) {
+     const exeDir = path.dirname(process.execPath)
+     const acl = grantAllApplicationPackagesAcl(exeDir, { execFileSync })
+ 
+@@ -1746,7 +1748,9 @@ Menu.setApplicationMenu(null)
+ // need this, so gate it on Windows. (Fixes: desktop approval/turn notifications
+ // never firing on Windows.)
+ if (IS_WINDOWS) {
+-  app.setAppUserModelId(IDENTITY_APP_NAME ? PRODUCT_IDENTITY.appId : 'com.nousresearch.hermes')
++  // hermes-desktop-portable(identity): the light variant uses its own id, so Windows does
++  // not mix its windows and notifications with an installed Hermes.
++  app.setAppUserModelId(IDENTITY_APP_NAME || isLightVariant() ? PRODUCT_IDENTITY.appId : 'com.nousresearch.hermes')
+ }
+ 
+ // Seed the native About panel with the best-known Hermes version. This is
+@@ -2476,7 +2480,9 @@ function broadcastBootstrapEvent(ev) {
            platform: ev.platform,
            activeRoot: ev.activeRoot,
            local: ev.local || 'none',
@@ -107,7 +181,7 @@ index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c
          }
        : null
      bootstrapState.unsupportedPlatform = null
-@@ -2577,7 +2579,9 @@ function promptFirstRunSetupChoice(backend) {
+@@ -2533,7 +2539,9 @@ function promptFirstRunSetupChoice(backend) {
      platform: backend.platform || process.platform,
      activeRoot: backend.activeRoot || ACTIVE_HERMES_ROOT,
      local: backend.local || 'none',
@@ -118,7 +192,7 @@ index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c
    })
  }
  
-@@ -4944,7 +4948,10 @@ async function resolveHermesBackend(backendArgs: string[], progress?: typeof adv
+@@ -4852,7 +4860,10 @@ async function resolveHermesBackend(backendArgs: string[], progress?: typeof adv
  
    if (bootstrapRepairRequested) {
      rememberLog('[bootstrap] repair requested; bypassing the usable active runtime to re-run the installer')
@@ -130,7 +204,7 @@ index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c
      // 5. A source install a launcher published at a fixed user-bin location (backend-resolution).
      const userBackend: SourceBackend | null = await resolvePublishedLauncherInstall(installedRuntimeGate, backendArgs, {
        activeRoot: ACTIVE_HERMES_ROOT,
-@@ -5028,6 +5035,19 @@ async function ensureRuntime(
+@@ -4936,6 +4947,19 @@ async function ensureRuntime(
    // will rewire startup to spawn the window first and route bootstrap events
    // to a renderer-side install overlay.
    //
@@ -150,7 +224,7 @@ index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c
    // The artifact kind forbids bootstrap even when a caller requests repair.
    if (backend.kind === 'bootstrap-needed' && installShape() === 'bundled') {
      rememberLog('[bootstrap] REFUSING installer on a bundled install; payload missing or damaged — reinstall the app')
-@@ -14357,7 +14377,9 @@ async function enumerateRegistryAgentSources(registry = readDesktopConnectionsRe
+@@ -14056,7 +14080,9 @@ async function enumerateRegistryAgentSources(registry = readDesktopConnectionsRe
  
    return withoutInteractiveOauthLogin(() =>
      Promise.all(
@@ -161,3 +235,208 @@ index 00f47a45b98fd7ef634534056197e04b21ce7c4c..f22892c68bbd734bda0f057f657a762c
          let sourceFailureDetail = ''
  
          let raw: {
+diff --git a/apps/desktop/electron/portable-cleanup.ts b/apps/desktop/electron/portable-cleanup.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..37c3902ecac311c052770475f1b07ffc6eb64f25
+--- /dev/null
++++ b/apps/desktop/electron/portable-cleanup.ts
+@@ -0,0 +1,172 @@
++// hermes-desktop-portable(portable-data): what Windows and the computer-use
++// driver leave outside data\, removed when the app quits. Nothing here can be
++// redirected: Electron has no switch for the toast registration, and the
++// driver has none for these files. A crash, a kill, a Windows shutdown and an
++// in-app relaunch skip the removal: none of them emits will-quit.
++import { spawnSync } from 'node:child_process'
++import fs from 'node:fs'
++import os from 'node:os'
++import path from 'node:path'
++
++import { app, shell } from 'electron'
++
++const DEVICE_TEMP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
++
++let driverMayHaveRun = false
++
++/** An agent ran a command on this computer, so the shipped driver may be running. */
++export function noteDeviceCommand(): void {
++  driverMayHaveRun = true
++}
++
++/** The folder agents use as this computer's temp folder. Their shells leave a few files per
++ *  session, and a chat that outlives this run still reads its own, so only old ones go. */
++export function prepareDeviceTemp(dir: string): string {
++  fs.mkdirSync(dir, { recursive: true })
++
++  for (const name of fs.readdirSync(dir)) {
++    const file = path.join(dir, name)
++
++    try {
++      if (Date.now() - fs.statSync(file).mtimeMs > DEVICE_TEMP_MAX_AGE_MS) {
++        fs.rmSync(file, { force: true, recursive: true })
++      }
++    } catch {
++      // In use or already gone.
++    }
++  }
++
++  return dir
++}
++
++const system32 = (...parts: string[]) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', ...parts)
++
++/** To show notifications, Electron puts a shortcut to this exe in the Start Menu and registers
++ *  the COM class the shortcut names. Both are written again at the next start. */
++function removeToastRegistration(): void {
++  const programs = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')
++
++  for (const name of fs.readdirSync(programs)) {
++    if (!name.toLowerCase().endsWith('.lnk')) {
++      continue
++    }
++
++    const file = path.join(programs, name)
++
++    try {
++      const link = shell.readShortcutLink(file)
++      const clsid = link.toastActivatorClsid ?? ''
++
++      // A shortcut the user made to this exe has no toast class, and stays.
++      if (link.target.toLowerCase() !== process.execPath.toLowerCase() || !/^\{[0-9a-f-]{36}\}$/i.test(clsid)) {
++        continue
++      }
++
++      spawnSync(system32('reg.exe'), ['delete', `HKCU\\Software\\Classes\\CLSID\\${clsid}`, '/f'], {
++        stdio: 'ignore',
++        timeout: 5000,
++        windowsHide: true
++      })
++      fs.rmSync(file, { force: true })
++    } catch {
++      // Not a readable shortcut: not ours.
++    }
++  }
++}
++
++/** The driver outlives its commands by up to ten minutes, which keeps the package folder in use.
++ *  True when no other driver (an installed Hermes has its own) is left running. */
++function stopShippedDriver(): boolean {
++  const result = spawnSync(
++    system32('WindowsPowerShell', 'v1.0', 'powershell.exe'),
++    [
++      '-NoProfile',
++      '-NonInteractive',
++      '-Command',
++      "Get-Process -Name 'cua-*' -ErrorAction SilentlyContinue | " +
++        "Where-Object { $_.Path -and $_.Path.StartsWith($env:HERMES_PORTABLE_TOOLS, 'OrdinalIgnoreCase') } | " +
++        'Stop-Process -Force -PassThru -ErrorAction SilentlyContinue | ' +
++        'Wait-Process -Timeout 5 -ErrorAction SilentlyContinue; ' +
++        "if (Get-Process -Name 'cua-driver' -ErrorAction SilentlyContinue) { 'other' }; exit 0"
++    ],
++    {
++      env: { ...process.env, HERMES_PORTABLE_TOOLS: path.join(process.resourcesPath, 'tools') + path.sep },
++      encoding: 'utf8',
++      stdio: ['ignore', 'pipe', 'ignore'],
++      timeout: 10_000,
++      windowsHide: true
++    }
++  )
++
++  return result.status === 0 && !result.stdout.trim()
++}
++
++function driverFiles(): string[] {
++  const local = process.env.LOCALAPPDATA
++  const config = path.join(os.homedir(), '.cua-driver', 'config.json')
++  const files = fs.existsSync(config) ? [config] : []
++
++  for (const dir of local ? [path.join(local, 'cua-driver-pipe-locks'), path.join(local, 'cua-driver')] : []) {
++    try {
++      files.push(...fs.readdirSync(dir).map(name => path.join(dir, name)))
++    } catch {
++      // The driver never ran on this computer.
++    }
++  }
++
++  return files
++}
++
++/** Remove the driver files that appeared during this run; another copy's stay. */
++function removeDriverFiles(before: ReadonlySet<string>): void {
++  for (const file of driverFiles().filter(candidate => !before.has(candidate))) {
++    try {
++      fs.unlinkSync(file)
++    } catch {
++      // A folder, or in use: not one of these.
++    }
++  }
++
++  const local = process.env.LOCALAPPDATA
++
++  for (const dir of [
++    path.join(os.homedir(), '.cua-driver'),
++    ...(local ? [path.join(local, 'cua-driver-pipe-locks'), path.join(local, 'cua-driver')] : [])
++  ]) {
++    try {
++      fs.rmdirSync(dir)
++    } catch {
++      // Not empty or not there.
++    }
++  }
++}
++
++export function cleanUpOnQuit(): void {
++  const driverFilesBefore = new Set(driverFiles())
++  // Electron makes its default folder (%APPDATA%\Hermes) whenever something asks for userData before
++  // entry.ts moves it. Named here without asking, and removed only while empty.
++  const defaultUserData = path.join(app.getPath('appData'), app.getName())
++
++  app.once('will-quit', () => {
++    // A second start that hands over to the running app must not clean up under it.
++    if (!app.hasSingleInstanceLock()) {
++      return
++    }
++
++    try {
++      removeToastRegistration()
++    } catch {
++      // No Start Menu folder to read.
++    }
++
++    try {
++      fs.rmdirSync(defaultUserData)
++    } catch {
++      // Not empty or not there.
++    }
++
++    if (driverMayHaveRun && stopShippedDriver()) {
++      removeDriverFiles(driverFilesBefore)
++    }
++  })
++}
+diff --git a/apps/desktop/electron/terminal-ipc.ts b/apps/desktop/electron/terminal-ipc.ts
+index 89f4ed535c6b3c41ab37340d586b91c38dfe287b..51f80c484e2814fe60e3dd3277b52e8da27db820 100644
+--- a/apps/desktop/electron/terminal-ipc.ts
++++ b/apps/desktop/electron/terminal-ipc.ts
+@@ -181,6 +181,22 @@ export function registerTerminalIpc({
+       }
+     }
+ 
++    // hermes-desktop-portable(portable-data): the switches entry.ts sets are for this
++    // app only. A Hermes the user runs in this shell keeps its own home.
++    if (isWindows && app.isPackaged) {
++      const inheritedHome = env.HERMES_PORTABLE_INHERITED_HOME
++
++      delete env.HERMES_PORTABLE_INHERITED_HOME
++      delete env.HERMES_HOME
++      delete env.HERMES_DESKTOP_USER_DATA_DIR
++      delete env.HERMES_DESKTOP_IGNORE_EXISTING
++      delete env.HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION
++
++      if (inheritedHome) {
++        env.HERMES_HOME = inheritedHome
++      }
++    }
++
+     // Strip color/theme-detection vars that ride along when Electron is launched
+     // from a non-tty agent shell (Cursor's runner sets NO_COLOR/FORCE_COLOR=0
+     // /TERM=dumb; some terminals set COLORFGBG which would flip Hermes' TUI into

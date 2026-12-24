@@ -12,11 +12,13 @@ build is not an official Nous Research release.
   HermesPortable.exe; the identity test follows the name.
 - Head the About screen with "Hermes Portable" (English strings only).
 - Show the unofficial-build notice under the version on About.
+- Show the same name and notice on the redesigned About & Updates page,
+  which lists machines instead of the version hero.
 
 Intents: identity
 
 diff --git a/apps/desktop/electron/product-identity.test.ts b/apps/desktop/electron/product-identity.test.ts
-index e568111501db4094c87d4cba6e00817ea574b2cb..0a714110c69146bbcc6474acd22d03a7d8e5e7ac 100644
+index 121eaf7ed930f22e76553ad780d32d97ba87b745..e905ab156112301a3057fcd4ad9d66c97103ec54 100644
 --- a/apps/desktop/electron/product-identity.test.ts
 +++ b/apps/desktop/electron/product-identity.test.ts
 @@ -120,7 +120,8 @@ test('nonstable runtime pins userData before the app name can change', async ():
@@ -53,26 +55,63 @@ index f4c072ed89dc28c8d0f6f55a3c34895fd0806b84..eaa38da2e1ab4189e1438f51e5c997f6
    cliName,
    msixAppIdWithOrg: `NousResearch.${name.pascal}${pascalSuffix}`,
    ...(store
+diff --git a/apps/desktop/src/app/settings/about-settings.tsx b/apps/desktop/src/app/settings/about-settings.tsx
+index f2ed89108b21729a5127a67770fc31603a2c553c..35d64d93a41dff992425fd1eeb75c69946bdf78a 100644
+--- a/apps/desktop/src/app/settings/about-settings.tsx
++++ b/apps/desktop/src/app/settings/about-settings.tsx
+@@ -1,7 +1,7 @@
+ import { useStore } from '@nanostores/react'
+ import { type ReactElement, useEffect, useState } from 'react'
+ 
+-import { UpdateStatusCard, VersionBundleNotice, VersionHero } from '@/components/update-status'
++import { UnofficialBuildNotice, UpdateStatusCard, VersionBundleNotice, VersionHero } from '@/components/update-status'
+ import { hasVersionDetailRows, VersionDetails } from '@/components/version-details'
+ import type { DesktopVersionInfo } from '@/global'
+ import { useI18n } from '@/i18n'
+@@ -160,6 +160,11 @@ function RedesignAbout({ clientOwned, includeUninstall, remote, showBackend, ver
+   return (
+     <SettingsContent>
+       <SettingsPageDescription>{pages.intro.about}</SettingsPageDescription>
++      {/* hermes-desktop-portable(identity): this page has no VersionHero to name the build. */}
++      <div>
++        <h2 className="text-lg font-semibold tracking-tight">{t.updates.appName}</h2>
++        <UnofficialBuildNotice />
++      </div>
+       <SettingsOverview>
+         <VersionBundleNotice version={version} />
+         <MachineVersionList
 diff --git a/apps/desktop/src/components/update-status.tsx b/apps/desktop/src/components/update-status.tsx
-index 69813455d3731f1f78870a7fea69b0ec2b49a54c..f73416dc28db1130e818a5fa9969c06641f9c825 100644
+index ab22ec1c489bcdb5ea0e018d1d9be62756e3aab2..8003f440c54fd50b952e755192ea5e0846ab527a 100644
 --- a/apps/desktop/src/components/update-status.tsx
 +++ b/apps/desktop/src/components/update-status.tsx
-@@ -247,6 +247,10 @@ export function VersionHero({
-             ? ` · ${Object.entries(u.channels).find(([name]: [string, string]): boolean => name === version.channel)?.[1] ?? version.channel}`
-             : ''}
+@@ -334,12 +334,22 @@ export function VersionHero({
+           {shownVersion ? u.version(shortVersion(shownVersion)) : u.versionUnavailable}
+           {version?.channel ? ` · ${channelDisplayLabel(version.channel, u)}` : ''}
          </p>
-+        {/* hermes-desktop-portable(identity): this build is not an official release. */}
-+        <p className="mt-1 text-xs text-muted-foreground">
-+          Unofficial portable, remote-only build. Not affiliated with or endorsed by Nous Research.
-+        </p>
++        <UnofficialBuildNotice />
        </div>
-       {(version?.bundleSwapPending || version?.bundleOutOfSync) && (
-         <div className="mx-auto w-full max-w-2xl rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-left text-sm">
+       <VersionBundleNotice version={version} />
+     </div>
+   )
+ }
+ 
++/** hermes-desktop-portable(identity): this build is not an official release. */
++export function UnofficialBuildNotice(): ReactElement {
++  return (
++    <p className="mt-1 text-xs text-muted-foreground">
++      Unofficial portable, remote-only build. Not affiliated with or endorsed by Nous Research.
++    </p>
++  )
++}
++
+ /** The installed-bundle warning (swap pending / out of sync) with its relaunch or reinstall action. */
+ export function VersionBundleNotice({ version }: { version: DesktopVersionInfo | null }): ReactElement | null {
+   const { t } = useI18n()
 diff --git a/apps/desktop/src/i18n/en.ts b/apps/desktop/src/i18n/en.ts
-index 20a4d1d209c8eabdf8a93a500c5f83eace55d6db..c9422fa10d56fd390407c35d9a1d76eb12a93dc8 100644
+index 54dca1712752fd092427e20a8af0c0b59bef8a1b..0b337e861b94b5d790d8e5ad345abe4dfb0c563f 100644
 --- a/apps/desktop/src/i18n/en.ts
 +++ b/apps/desktop/src/i18n/en.ts
-@@ -3861,7 +3861,8 @@ export const en: Translations = {
+@@ -4130,7 +4130,8 @@ export const en: Translations = {
        noReturn: 'Backend didn’t come back online. The update may not have completed — check the backend host.',
        owed: steps => `Backend updated, but still owed: ${steps}. Re-run \`hermes update\` to finish them.`
      },

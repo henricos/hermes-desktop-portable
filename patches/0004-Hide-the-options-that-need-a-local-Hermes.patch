@@ -1,0 +1,356 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hermes-desktop-portable <build@hermes-desktop-portable.invalid>
+Date: Thu, 22 Oct 2026 19:01:58 +0000
+Subject: [PATCH] Hide the options that need a local Hermes
+
+hermes-desktop-portable ships upstream's light variant, which has no local
+runtime and only connects to Hermes gateways running elsewhere. Upstream
+still offers a local one in several places. Some of them are harmful here:
+"Use local gateway" on the connection-error screen drops the remote gateway
+with one click, and removing the active gateway switches to the local one.
+
+- When the main process reports the light variant, show only "Connect to
+  existing Hermes" on the setup screen.
+- Add REMOTE_ONLY (src/lib/remote-only.ts), set by scripts/build.sh for the
+  renderer build, and with it leave the local option out of the
+  connection-error screen (also Repair), the connection modes, the saved
+  connections, the connection switcher and the sidebar's machines.
+- Open the connection form on the remote mode: upstream selects the local
+  one when no global route is saved, and saving that drops the gateway.
+- After removing the active gateway, switch to another saved one, or go
+  back to the setup screen when none is left.
+- Pause the startup timeout while the setup screen waits for the user. It
+  expires after three minutes, and every first start goes through there.
+
+Intents: remote-only
+
+diff --git a/apps/desktop/src/app/chat/sidebar/connection-switcher.tsx b/apps/desktop/src/app/chat/sidebar/connection-switcher.tsx
+index 54c568033bb86f9a7f9a8479179198d1fcd4d2b4..809c629c00c38c615d6a11b3370f7301677a382f 100644
+--- a/apps/desktop/src/app/chat/sidebar/connection-switcher.tsx
++++ b/apps/desktop/src/app/chat/sidebar/connection-switcher.tsx
+@@ -24,6 +24,7 @@ import {
+ } from '@/lib/connection-display'
+ import { triggerHaptic } from '@/lib/haptics'
+ import { Loader2 } from '@/lib/icons'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { cn } from '@/lib/utils'
+ import { $activeConnectionId, $connectionsRegistry, $pendingConnectionId, selectConnection } from '@/store/connections'
+ import { closeFindBar } from '@/store/find-in-page'
+@@ -43,7 +44,14 @@ export function ConnectionSwitcher({ compact = false, onConnect }: { compact?: b
+   const searchInputRef = useRef<HTMLInputElement>(null)
+   const { request: requestLocalDevice } = useLocalDeviceSwitch()
+ 
+-  const connections = useMemo(() => sortConnectionsForDisplay(registry?.connections ?? []), [registry?.connections])
++  const connections = useMemo(
++    () =>
++      sortConnectionsForDisplay(
++        // hermes-desktop-portable(remote-only): no local Hermes to switch to.
++        (registry?.connections ?? []).filter(connection => !REMOTE_ONLY || connection.kind !== 'local')
++      ),
++    [registry?.connections]
++  )
+ 
+   const activeConnection = connections.find(connection => connection.id === activeConnectionId)
+   const searchable = connections.length >= CONNECTION_SEARCH_THRESHOLD
+diff --git a/apps/desktop/src/app/chat/sidebar/portal/new-agent-offers.ts b/apps/desktop/src/app/chat/sidebar/portal/new-agent-offers.ts
+index 1113f41006bd2f4a5085aac234f1fd72bf08cf97..c2ca8c0491ade33e76a86de02cba95185125935b 100644
+--- a/apps/desktop/src/app/chat/sidebar/portal/new-agent-offers.ts
++++ b/apps/desktop/src/app/chat/sidebar/portal/new-agent-offers.ts
+@@ -4,6 +4,7 @@ import type { AgentSettingsOwner } from '@/app/agent-settings/data'
+ import { agentMachine } from '@/app/agent-settings/landing'
+ import type { DesktopAgentRoster, DesktopConnectionsRegistry } from '@/global'
+ import { useI18n } from '@/i18n'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { $cloudDialFailures } from '@/store/cloud-dial-failure'
+ import { $connectionsRegistry } from '@/store/connection-registry-state'
+ import { $connectionSockets } from '@/store/connection-sockets'
+@@ -109,6 +110,11 @@ function addRegistryMachines(
+   installIds: ReadonlyMap<string, string>
+ ) {
+   for (const connection of connections) {
++    // hermes-desktop-portable(remote-only): no local Hermes to list as a machine.
++    if (REMOTE_ONLY && connection.kind === 'local') {
++      continue
++    }
++
+     if (pinnedMachineKey && machineOrderKey(connection.id) !== pinnedMachineKey) {
+       continue
+     }
+diff --git a/apps/desktop/src/app/gateway/hooks/use-gateway-boot.ts b/apps/desktop/src/app/gateway/hooks/use-gateway-boot.ts
+index fb30d3224bcc15fc872bf525483bc0e0a5f93084..219f4d4eee799fdfcc08e9e36e7424ee1a07a580 100644
+--- a/apps/desktop/src/app/gateway/hooks/use-gateway-boot.ts
++++ b/apps/desktop/src/app/gateway/hooks/use-gateway-boot.ts
+@@ -1689,7 +1689,9 @@ export function useGatewayBoot({
+           first.budgetMs,
+           'Timed out connecting to Hermes backend',
+           onChange => $desktopBoot.subscribe(onChange),
+-          () => $desktopBoot.get().phase === 'backend.default-plugins',
++          // hermes-desktop-portable(remote-only): every first start waits for the user on the setup screen
++          // (bootstrap.choice), which can take longer than this budget.
++          () => ['backend.default-plugins', 'bootstrap.choice'].includes($desktopBoot.get().phase),
+           undefined,
+           bootAbort.signal
+         )
+diff --git a/apps/desktop/src/app/settings/connections-registry.tsx b/apps/desktop/src/app/settings/connections-registry.tsx
+index bf75709ad209134f3cfed153c9e250d86cc1d6eb..1dd66f7d5e6e4ea6c96974f3d29a7f90e493ff64 100644
+--- a/apps/desktop/src/app/settings/connections-registry.tsx
++++ b/apps/desktop/src/app/settings/connections-registry.tsx
+@@ -20,6 +20,7 @@ import {
+ } from '@/lib/connection-display'
+ import { triggerHaptic } from '@/lib/haptics'
+ import { Globe, Loader2, Plus, RefreshCw, SearchIcon } from '@/lib/icons'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { $activeConnectionId, setConnectionsRegistry } from '@/store/connections'
+ import { refreshFleetRoster } from '@/store/fleet-roster'
+ import { notify, notifyError } from '@/store/notifications'
+@@ -578,7 +579,11 @@ export function ConnectionsRegistrySection({
+   )
+ 
+   const sortedConnections = useMemo(
+-    () => sortConnectionsForDisplay(registry?.connections ?? []),
++    () =>
++      sortConnectionsForDisplay(
++        // hermes-desktop-portable(remote-only): no local Hermes to test or make primary.
++        (registry?.connections ?? []).filter(connection => !REMOTE_ONLY || connection.kind !== 'local')
++      ),
+     [registry?.connections]
+   )
+ 
+@@ -638,7 +643,7 @@ export function ConnectionsRegistrySection({
+     <div className="flex justify-center py-4">
+       <Loader className="size-6 text-(--ui-text-tertiary)" label={t.common.loading} type="rose-curve" />
+     </div>
+-  ) : !registry || registry.connections.length === 0 ? (
++  ) : !registry || sortedConnections.length === 0 ? (
+     <ConnectionsEmpty title={s.empty} />
+   ) : displayedConnections.length === 0 ? (
+     <ConnectionsEmpty title={s.noSearchResults} />
+diff --git a/apps/desktop/src/app/settings/disconnect-connection.ts b/apps/desktop/src/app/settings/disconnect-connection.ts
+index eb59ce6bfd8016146f56ac5de0ca1247ad713212..8205fe43db28304ac69cc37f62fccb74e7c077e3 100644
+--- a/apps/desktop/src/app/settings/disconnect-connection.ts
++++ b/apps/desktop/src/app/settings/disconnect-connection.ts
+@@ -2,6 +2,7 @@ import { LOCAL_CONNECTION_ID } from '@hermes/shared'
+ 
+ import { closeMachineTerminals } from '@/app/right-sidebar/terminal/terminals'
+ import type { DesktopConnectionsRegistry } from '@/global'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { selectConnection, setConnectionsRegistry } from '@/store/connections'
+ import { refreshFleetRoster } from '@/store/fleet-roster'
+ import { $newChatConnectionId, $newChatProfile, $newChatRoute, captureNewChatSource } from '@/store/profile'
+@@ -48,16 +49,36 @@ export async function disconnectSavedConnection(
+   // Its terminals end their shells there first: removal discards the credential they dial with.
+   await closeMachineTerminals(connectionId)
+   const result = await bridge.remove(connectionId)
++  let registry = result.registry
+ 
+   setConnectionsRegistry(result.registry)
+   options.onRegistry?.(result.registry)
+ 
+   if (wasActive && connectionId !== LOCAL_CONNECTION_ID) {
+-    await selectConnection(LOCAL_CONNECTION_ID, { preserveRoute: true })
++    // hermes-desktop-portable(remote-only): there is no local Hermes to land on. Take another saved gateway,
++    // or with none left go back to the setup screen.
++    const remotes = result.registry.connections.filter(connection => connection.kind !== 'local')
++    const next = remotes.find(connection => connection.id === result.registry.primary) ?? remotes[0]
++
++    if (!REMOTE_ONLY) {
++      await selectConnection(LOCAL_CONNECTION_ID, { preserveRoute: true })
++    } else if (next) {
++      if (next.id !== result.registry.primary) {
++        registry = (await bridge.setPrimary(next.id)).registry
++        setConnectionsRegistry(registry)
++        options.onRegistry?.(registry)
++      }
++
++      await selectConnection(next.id, { preserveRoute: true })
++    } else {
++      await window.hermesDesktop?.applyConnectionConfig({ mode: 'local' })
++      // A fresh start waits for the setup screen without a time limit (use-gateway-boot.ts); a switch does not.
++      window.location.reload()
++    }
+   }
+ 
+   clearRemovedDraftBinding(connectionId)
+   void refreshFleetRoster({ force: true }).catch(() => undefined)
+ 
+-  return result.registry
++  return registry
+ }
+diff --git a/apps/desktop/src/app/settings/gateway-mode-section.tsx b/apps/desktop/src/app/settings/gateway-mode-section.tsx
+index 63048372e5fd2b7cb004adaf080fe051907b8cf2..fc556333ab83246377337f17248d3cd05078df0f 100644
+--- a/apps/desktop/src/app/settings/gateway-mode-section.tsx
++++ b/apps/desktop/src/app/settings/gateway-mode-section.tsx
+@@ -1,6 +1,7 @@
+ import { Tip } from '@/components/ui/tooltip'
+ import { useI18n } from '@/i18n'
+ import { Check, Cloud, Globe, HelpCircle, Monitor, Terminal } from '@/lib/icons'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { selectableCardClass } from '@/lib/selectable-card'
+ import { cn } from '@/lib/utils'
+ import { usePortalShell } from '@/store/shell-variant'
+@@ -24,8 +25,10 @@ interface ModeCardProps {
+ }
+ 
+ // Classic reads local-first; the redesign leads with the hosted option (18563:12326).
+-const CLASSIC_MODE_ORDER: readonly GatewayMode[] = ['local', 'cloud', 'remote', 'ssh']
+-const REDESIGN_MODE_ORDER: readonly GatewayMode[] = ['cloud', 'remote', 'ssh', 'local']
++// hermes-desktop-portable(remote-only): no local gateway to choose.
++const offered = (modes: readonly GatewayMode[]) => modes.filter(mode => !REMOTE_ONLY || mode !== 'local')
++const CLASSIC_MODE_ORDER = offered(['local', 'cloud', 'remote', 'ssh'])
++const REDESIGN_MODE_ORDER = offered(['cloud', 'remote', 'ssh', 'local'])
+ 
+ function ModeHint({ hint }: { hint: string }) {
+   return (
+diff --git a/apps/desktop/src/app/settings/gateway-settings.tsx b/apps/desktop/src/app/settings/gateway-settings.tsx
+index e1c3ecf238d3d97ad14000233d2666590b58d34a..31782a45a9037d8fe72b8c2eee841539944e9e7b 100644
+--- a/apps/desktop/src/app/settings/gateway-settings.tsx
++++ b/apps/desktop/src/app/settings/gateway-settings.tsx
+@@ -14,6 +14,7 @@ import { useI18n } from '@/i18n'
+ import { reestablishCloudAgentSession } from '@/lib/cloud-agent-session'
+ import { hostHas } from '@/lib/host-capabilities'
+ import { AlertCircle, FileText, Globe, Loader2 } from '@/lib/icons'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { coerceRemoteUrlScheme } from '@/lib/remote-url'
+ import { cn } from '@/lib/utils'
+ import {
+@@ -76,7 +77,7 @@ const SSH_HOST_CUSTOM = '__custom__'
+ 
+ const EMPTY_STATE: GatewaySettingsState = {
+   envOverride: false,
+-  mode: 'local',
++  mode: REMOTE_ONLY ? 'remote' : 'local',
+   remoteAuthMode: 'token',
+   remoteOauthConnected: false,
+   remoteTokenPreview: null,
+@@ -314,7 +315,9 @@ function GatewayConnectionSettings({ embedded, standalone }: { embedded: boolean
+   const acceptSavedConfig = (config: GatewaySettingsState): void => {
+     const normalized = normalizeGatewaySettingsState(config)
+ 
+-    setState(normalized)
++    // hermes-desktop-portable(remote-only): main reports local when no global route is saved. That mode
++    // has no card here, and saving it would drop the gateway in use; an empty remote form cannot be saved.
++    setState(REMOTE_ONLY && normalized.mode === 'local' ? { ...normalized, mode: 'remote' } : normalized)
+     remote.reset({
+       url: normalized.remoteUrl,
+       authMode: normalized.remoteAuthMode,
+diff --git a/apps/desktop/src/components/boot-failure-overlay.tsx b/apps/desktop/src/components/boot-failure-overlay.tsx
+index d2fb15ec149ae26bfd610095871b111a4f221ce8..9d8279f747d746d1052ed0f9a3d56e392a0b4bfc 100644
+--- a/apps/desktop/src/components/boot-failure-overlay.tsx
++++ b/apps/desktop/src/components/boot-failure-overlay.tsx
+@@ -16,6 +16,7 @@ import { DESKTOP_DOCS_URL } from '@/lib/docs'
+ import { openExternalLink } from '@/lib/external-link'
+ import { hostHas } from '@/lib/host-capabilities'
+ import { ChevronLeft, ExternalLink, FileText, Loader2, LogIn, RefreshCw, SlidersHorizontal, Wrench } from '@/lib/icons'
++import { REMOTE_ONLY } from '@/lib/remote-only'
+ import { $desktopBoot, triggerInPlaceBootRetry } from '@/store/boot'
+ import { notify, notifyError } from '@/store/notifications'
+ import { $desktopOnboarding } from '@/store/onboarding'
+@@ -68,7 +69,20 @@ interface RecoveryActionsInput {
+   remoteReauth: RemoteReauth | null
+ }
+ 
++/** hermes-desktop-portable(remote-only): there is no local gateway to switch to or repair, and the switch would
++ *  drop the remote one. */
+ function resolveRecoveryActions(input: RecoveryActionsInput): { actions: RecoveryAction[]; hint: string } {
++  const resolved = resolveAllRecoveryActions(input)
++
++  return REMOTE_ONLY
++    ? {
++        actions: resolved.actions.filter(action => action.key !== 'local' && action.key !== 'repair'),
++        hint: resolved.hint === input.copy.repairHint ? '' : resolved.hint
++      }
++    : resolved
++}
++
++function resolveAllRecoveryActions(input: RecoveryActionsInput): { actions: RecoveryAction[]; hint: string } {
+   const { canManageGateway, copy } = input
+ 
+   const settingsAction: RecoveryAction = {
+diff --git a/apps/desktop/src/components/desktop-install-overlay.tsx b/apps/desktop/src/components/desktop-install-overlay.tsx
+index c6f77da58b2db414d031561388695c3768c35905..ff00a25693a37c9efb6d352482c912a3798f6580 100644
+--- a/apps/desktop/src/components/desktop-install-overlay.tsx
++++ b/apps/desktop/src/components/desktop-install-overlay.tsx
+@@ -212,7 +212,9 @@ function applyEvent(state: DesktopBootstrapState, ev: DesktopBootstrapEvent): De
+             platform: ev.platform || state.setupChoice?.platform || 'unknown',
+             activeRoot: ev.activeRoot || state.setupChoice?.activeRoot || '',
+             local: ev.local || state.setupChoice?.local || 'none',
+-            bundled: Boolean(ev.bundled)
++            bundled: Boolean(ev.bundled),
++            // hermes-desktop-portable(remote-only): carry the light flag from main.
++            light: Boolean(ev.light)
+           }
+         : null,
+       unsupportedPlatform: null,
+@@ -444,6 +446,8 @@ export function DesktopInstallOverlay({ enabled = true }: DesktopInstallOverlayP
+   if (state.setupChoice) {
+     const localState = state.setupChoice.local
+     const localPres = localCardPresentation(localState)
++    // hermes-desktop-portable(remote-only): the light variant offers no local install.
++    const remoteOnly = Boolean(state.setupChoice.light)
+ 
+     return (
+       <div className="fixed inset-0 z-(--z-setup) flex items-center justify-center bg-background/90 p-4 backdrop-blur-md">
+@@ -452,13 +456,13 @@ export function DesktopInstallOverlay({ enabled = true }: DesktopInstallOverlayP
+             <BrandMark className="size-11 shrink-0" />
+             <div className="min-w-0">
+               <h2 className="text-xl font-semibold tracking-tight">{copy.setupChoiceTitle}</h2>
+-              <p className="mt-1.5 text-sm text-muted-foreground">
++              <p className="mt-1.5 text-sm text-muted-foreground" hidden={remoteOnly}>
+                 {localState === 'none' ? copy.setupChoiceDesc : copy.setupChoiceDescLocal}
+               </p>
+             </div>
+           </div>
+ 
+-          <div className="mt-6 grid gap-3 sm:grid-cols-2">
++          <div className={remoteOnly ? 'mt-6 grid gap-3' : 'mt-6 grid gap-3 sm:grid-cols-2'}>
+             <button
+               className="rounded-lg border border-(--ui-stroke-tertiary) bg-(--ui-bg-quinary) p-4 text-left transition hover:bg-(--chrome-action-hover)"
+               onClick={() => setRemoteOpen(true)}
+@@ -474,6 +478,7 @@ export function DesktopInstallOverlay({ enabled = true }: DesktopInstallOverlayP
+             <button
+               className="rounded-lg border border-(--ui-stroke-tertiary) bg-(--ui-bg-quinary) p-4 text-left transition hover:bg-(--chrome-action-hover) disabled:cursor-not-allowed disabled:opacity-60"
+               disabled={localStarting}
++              hidden={remoteOnly}
+               onClick={async () => {
+                 setLocalStart({ root: activeRoot, starting: true, error: null })
+ 
+@@ -510,7 +515,7 @@ export function DesktopInstallOverlay({ enabled = true }: DesktopInstallOverlayP
+             </div>
+           ) : null}
+ 
+-          {localPres.showInstallTo ? (
++          {localPres.showInstallTo && !remoteOnly ? (
+             <div className="mt-6 text-xs text-muted-foreground">
+               {copy.installTo}{' '}
+               <code className="font-mono text-(--ui-text-secondary)">{state.setupChoice.activeRoot}</code>
+diff --git a/apps/desktop/src/global.d.ts b/apps/desktop/src/global.d.ts
+index c7dbfa2dbe536a4b4eb7b7efc862ed720e11dd8c..c1b5fac0aa44f848a6c744b50fc558602c8215a7 100644
+--- a/apps/desktop/src/global.d.ts
++++ b/apps/desktop/src/global.d.ts
+@@ -1777,6 +1777,8 @@ export interface DesktopBootstrapSetupChoice {
+   local: 'none' | 'installed' | 'bundled'
+   /** This artifact is a bundled install (payload ships in-app). */
+   bundled: boolean
++  /** hermes-desktop-portable(remote-only): the light variant; no local option. */
++  light?: boolean
+ }
+ 
+ export interface DesktopBootstrapState {
+@@ -1802,6 +1804,8 @@ export type DesktopBootstrapEvent =
+       activeRoot?: string
+       local?: DesktopBootstrapSetupChoice['local']
+       bundled?: boolean
++      /** hermes-desktop-portable(remote-only): the light variant. */
++      light?: boolean
+     }
+   | { type: 'manifest'; stages: DesktopBootstrapStageDescriptor[]; protocolVersion: number | null }
+   | {
+diff --git a/apps/desktop/src/lib/remote-only.ts b/apps/desktop/src/lib/remote-only.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e4bd9b95a927ec9bd9eeb21d313757dd5eaee26
+--- /dev/null
++++ b/apps/desktop/src/lib/remote-only.ts
+@@ -0,0 +1,3 @@
++// hermes-desktop-portable(remote-only): true in the package, which has no local Hermes, so the
++// interface must not offer one. scripts/build.sh sets it for the renderer build.
++export const REMOTE_ONLY: boolean = import.meta.env.VITE_HERMES_REMOTE_ONLY === '1'

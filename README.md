@@ -36,7 +36,7 @@ The app is upstream's own code, repackaged. A few small, readable [patches](patc
 > "Portable" is about how it ships, not what it contains: the agent is not inside, and the package expects it to live elsewhere. A Hermes Agent already installed on the same machine is ignored, and so is a `HERMES_HOME` environment variable left by that install: the package always uses its own `data` folder and a remote gateway.
 
 <table>
-<tr><td><b>Client only, by design</b></td><td>The desktop UI runs locally; tools, files, sessions, memory and automations stay on your remote Hermes.</td></tr>
+<tr><td><b>Client only, by design</b></td><td>The desktop UI runs locally; the agent, its sessions, memory and automations stay on your remote Hermes. As in upstream, that agent can also <a href="docs/usage.md#remote-execution-on-your-computer">act on this computer</a>, unless you turn it off.</td></tr>
 <tr><td><b>Nothing global on the client</b></td><td>Electron carries its own embedded runtime, like VS Code. Nothing is added to <code>PATH</code>, and nothing collides with any Python, Node or Git you already have.</td></tr>
 <tr><td><b>Portable</b></td><td>Ships as a ZIP: unpack and run. Settings, tokens and logs stay in a <code>data</code> folder next to the executable; remove the folder to uninstall.</td></tr>
 <tr><td><b>Upstream source, small diff</b></td><td>Repacked from a pinned upstream release plus a handful of reviewable patches. Not a fork.</td></tr>
@@ -80,7 +80,7 @@ docs/                  how to use the package, build it and update upstream
 
 On every build, a `windows-latest` runner checks out the pinned upstream commit, applies `patches/` in order, builds `apps/desktop` with upstream's remote-only `light` variant and packages the unpacked app as a ZIP.
 
-Package versions follow upstream: `v0.23.6-r1` is the first revision of this project built from Hermes `v0.23.6`. The **Built from** badge above reads the pinned tag straight from [`upstream.lock`](upstream.lock).
+Package versions follow upstream: `v1.0.4-r1` is the first revision of this project built from Hermes `v1.0.4`. The **Built from** badge above reads the pinned tag straight from [`upstream.lock`](upstream.lock).
 
 ### Design choices
 

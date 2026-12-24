@@ -58,6 +58,8 @@ echo "==> Installing dependencies"
 
 echo "==> Building apps/desktop (variant: light)"
 export HERMES_DESKTOP_VARIANT=light
+# Read by src/lib/remote-only.ts (patch 0004): the interface offers no local Hermes.
+export VITE_HERMES_REMOTE_ONLY=1
 # These switch upstream's build into release, channel or signing modes, which
 # need tags, Python or credentials.
 unset HERMES_PAYLOAD_TAG HERMES_BUILD_COMMIT _HERMES_CHANNEL_REQUEST_JSON \
@@ -78,6 +80,33 @@ if [ ! -d "$unpacked" ]; then
   echo "error: expected electron-builder output at $unpacked" >&2
   exit 1
 fi
+
+# Upstream only warns when it cannot stage these, and the app then loses window
+# context and the quick-entry key without saying so.
+for native in node-get-windows.node hud-modifier-monitor.exe; do
+  if [ -z "$(find "$unpacked/resources" -name "$native" -print -quit)" ]; then
+    echo "error: $native is missing from the package; see the stage-native-deps output above" >&2
+    exit 1
+  fi
+done
+
+# The light variant ships no tools, and without cua-driver the app cannot offer
+# computer use (electron/user-device/). Ship the copy upstream pins.
+echo "==> Adding cua-driver"
+cua_version="$(cd "$upstream" && node -p 'require("./pm/lock.json").packages["cua-driver"].version')"
+cua_url="$(cd "$upstream" && node -p 'require("./pm/lock.json").packages["cua-driver"].artifacts["win32-x64"].url')"
+cua_sha256="$(cd "$upstream" && node -p 'require("./pm/lock.json").packages["cua-driver"].artifacts["win32-x64"].sha256')"
+cua_dir="$unpacked/resources/tools/cua-driver-${cua_version}-win32-x64"
+cua_zip="$app/release/cua-driver.zip"
+curl -fsSL --retry 3 -o "$cua_zip" "$cua_url"
+echo "$cua_sha256 *$cua_zip" | sha256sum --check --quiet
+mkdir -p "$cua_dir"
+unzip -q -o "$cua_zip" -d "$cua_dir"
+if [ ! -f "$cua_dir/cua-driver.exe" ]; then
+  echo "error: no cua-driver.exe in $cua_url" >&2
+  exit 1
+fi
+cp "$root/NOTICE" "$cua_dir/NOTICE.txt"
 
 echo "==> Packaging $artifact"
 mkdir -p "$out"

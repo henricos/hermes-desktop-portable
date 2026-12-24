@@ -14,10 +14,11 @@ Current:
 
 | Patch | Files (`apps/desktop/`) | Intents |
 |---|---|---|
-| `0001-Rename-the-light-variant-and-mark-it-unofficial` | `product-identity.cjs`, `electron/product-identity.test.ts`, `src/components/update-status.tsx`, `src/i18n/en.ts` | `identity` |
-| `0002-Keep-data-portable-and-refuse-local-runtimes` | `electron/entry.ts`, `electron/main.ts` | `portable-data`, `remote-only` |
+| `0001-Rename-the-light-variant-and-mark-it-unofficial` | `product-identity.cjs`, `electron/product-identity.test.ts`, `src/app/settings/about-settings.tsx`, `src/components/update-status.tsx`, `src/i18n/en.ts` | `identity` |
+| `0002-Keep-data-portable-and-refuse-local-runtimes` | `electron/entry.ts`, `electron/main.ts`, `electron/terminal-ipc.ts`, `electron/desktop-uninstall.ts`, `electron/portable-cleanup.ts` (new) | `portable-data`, `remote-only`, `identity` |
 | `0003-Point-the-update-notice-to-this-project-s-releases` | `electron/updater/external.ts` | `update-source` |
-| `0004-Hide-the-local-install-option-on-the-setup-screen` | `src/components/desktop-install-overlay.tsx`, `src/global.d.ts` | `remote-only` |
+| `0004-Hide-the-options-that-need-a-local-Hermes` | `src/lib/remote-only.ts` (new), `src/components/desktop-install-overlay.tsx`, `src/components/boot-failure-overlay.tsx`, `src/app/settings/` (`connections-registry.tsx`, `disconnect-connection.ts`, `gateway-mode-section.tsx`, `gateway-settings.tsx`), `src/app/chat/sidebar/` (`connection-switcher.tsx`, `portal/new-agent-offers.ts`), `src/app/gateway/hooks/use-gateway-boot.ts`, `src/global.d.ts` | `remote-only` |
+| `0005-Use-the-computer-use-driver-shipped-with-the-package` | `electron/user-device/ipc.ts`, `electron/user-device/descriptor.ts`, `electron/desktop-plugin-install.ts` | `computer-use`, `portable-data` |
 
 What each intent promises, how it is implemented and what to re-check on a bump: [`../docs/intents.md`](../docs/intents.md).
 
